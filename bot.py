@@ -8,6 +8,7 @@ import discord
 from discord import app_commands
 from discord.ext import commands, tasks
 from dotenv import load_dotenv
+import aiohttp
 from aiohttp import web
 
 # โหลดค่าในไฟล์ .env (ถ้ามี)
@@ -18,7 +19,8 @@ TOKEN = os.getenv("DISCORD_BOT_TOKEN")
 TIMEZONE = ZoneInfo("Asia/Bangkok")
 STATE_FILE = "bot_state.json"
 DASHBOARD_HOST = os.getenv("DASHBOARD_HOST", "0.0.0.0")
-DASHBOARD_PORT = int(os.getenv("DASHBOARD_PORT", "8080"))
+DASHBOARD_PORT = int(os.getenv("PORT", os.getenv("DASHBOARD_PORT", "8080")))
+DISCORD_WEBHOOK_URL = os.getenv("DISCORD_WEBHOOK_URL", "").strip()
 DASHBOARD_DIR = os.path.join(os.path.dirname(__file__), "dashboard")
 
 # เวลาในภาพ: รอบแรกนับจากเวลาเปิด และรอบถัดไปใช้ระยะห่างตามตาราง
@@ -26,7 +28,7 @@ SCHEDULES = {
     "กล่องพิเศษ": {"first": 67, "interval": 67, "count": 11},
     "จุดขายสารสกัด": {"first": 30, "interval": 60, "count": 12},
     "กล่องลูป": {"first": 60, "interval": 120, "count": 6},
-    "กล่องเทีย": {"first": 30, "interval": 51, "count": 12},
+    "กล่องเทียร์": {"first": 30, "interval": 51, "count": None},
     "กล่อง All": {"first": 50, "interval": 71, "count": 11},
 }
 
@@ -34,7 +36,7 @@ COLORS = {
     "กล่องพิเศษ": 0x9B59B6,
     "จุดขายสารสกัด": 0x3498DB,
     "กล่องลูป": 0x2ECC71,
-    "กล่องเทีย": 0xE67E22,
+    "กล่องเทียร์": 0xE67E22,
     "กล่อง All": 0xF1C40F,
 }
 
@@ -104,9 +106,11 @@ def build_schedule():
     result = {}
     for name, cfg in SCHEDULES.items():
         times = []
-        for i in range(cfg["count"]):
+        # กล่องเทียร์คำนวณต่อเนื่องทุก 51 นาทีจนถึงเวลารีประเทศ
+        # ประเภทอื่นคงจำนวนรอบตามค่าที่กำหนดไว้เดิม
+        limit = cfg["count"] if cfg["count"] is not None else 1000
+        for i in range(limit):
             event_time = start + timedelta(minutes=cfg["first"] + i * cfg["interval"])
-            # แสดงเฉพาะรอบที่เกิดก่อนเวลารีประเทศครั้งถัดไป
             if event_time < reset_at:
                 times.append(event_time)
             else:
@@ -215,11 +219,66 @@ async def dashboard_api(request):
     return web.json_response(dashboard_payload())
 
 
+# จำกัดการส่งเพื่อป้องกันสแปมจากหน้าเว็บ (หน่วยความจำของโปรเซส)
+_webhook_rate = {}
+
+async def dashboard_send_webhook(request):
+    if not DISCORD_WEBHOOK_URL:
+        return web.json_response(
+            {"ok": False, "error": "ยังไม่ได้ตั้งค่า DISCORD_WEBHOOK_URL ใน Environment"},
+            status=503,
+        )
+
+    try:
+        payload = await request.json()
+    except (json.JSONDecodeError, ValueError):
+        return web.json_response({"ok": False, "error": "ข้อมูลไม่ถูกต้อง"}, status=400)
+
+    name = str(payload.get("name", "")).strip()
+    message = str(payload.get("message", "")).strip()
+    if not name or len(name) > 40:
+        return web.json_response({"ok": False, "error": "กรุณากรอกชื่อ 1–40 ตัวอักษร"}, status=400)
+    if not message or len(message) > 1500:
+        return web.json_response({"ok": False, "error": "กรุณากรอกข้อความ 1–1500 ตัวอักษร"}, status=400)
+
+    # จำกัด 5 ข้อความต่อ IP ใน 60 วินาที
+    now_ts = datetime.now(TIMEZONE).timestamp()
+    ip = request.remote or "unknown"
+    recent = [stamp for stamp in _webhook_rate.get(ip, []) if now_ts - stamp < 60]
+    if len(recent) >= 5:
+        return web.json_response({"ok": False, "error": "ส่งบ่อยเกินไป กรุณารอ 1 นาที"}, status=429)
+    recent.append(now_ts)
+    _webhook_rate[ip] = recent
+
+    try:
+        from urllib.parse import urlparse
+        parsed_url = urlparse(DISCORD_WEBHOOK_URL)
+        if parsed_url.scheme != "https" or parsed_url.hostname not in {"discord.com", "discordapp.com"} or not parsed_url.path.startswith("/api/webhooks/"):
+            return web.json_response({"ok": False, "error": "รูปแบบ DISCORD_WEBHOOK_URL ไม่ถูกต้อง"}, status=500)
+
+        timeout = aiohttp.ClientTimeout(total=10)
+        async with aiohttp.ClientSession(timeout=timeout) as session:
+            async with session.post(
+                DISCORD_WEBHOOK_URL,
+                json={
+                    "content": f"**{name.replace('@', '@\u200b')}**\\n{message.replace('@', '@\u200b')}",
+                    "username": "UNKNOWN · Website",
+                    "allowed_mentions": {"parse": []},
+                },
+            ) as response:
+                if response.status not in (200, 204):
+                    return web.json_response({"ok": False, "error": "Discord ปฏิเสธการส่งข้อความ กรุณาตรวจสอบ Webhook URL"}, status=502)
+        return web.json_response({"ok": True, "message": "ส่งข้อความเข้า Discord แล้ว"})
+    except (aiohttp.ClientError, asyncio.TimeoutError):
+        return web.json_response({"ok": False, "error": "เชื่อมต่อ Discord ไม่สำเร็จ กรุณาลองใหม่"}, status=502)
+
+
 async def start_dashboard():
-    app = web.Application()
+    app = web.Application(client_max_size=16 * 1024)
     app.router.add_get("/", dashboard_home)
     app.router.add_get("/logo.webp", lambda request: web.FileResponse(os.path.join(DASHBOARD_DIR, "assets", "unknown-logo.webp")))
     app.router.add_get("/api/state", dashboard_api)
+    app.router.add_post("/api/send-message", dashboard_send_webhook)
     runner = web.AppRunner(app)
     await runner.setup()
     site = web.TCPSite(runner, DASHBOARD_HOST, DASHBOARD_PORT)

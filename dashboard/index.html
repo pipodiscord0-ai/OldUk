@@ -33,6 +33,18 @@ body:before{content:"";position:fixed;inset:0;pointer-events:none;opacity:.16;ba
 .empty{padding:34px 20px;text-align:center;border:1px dashed #77736b;color:#d1cdc3;grid-column:1/-1}footer{margin-top:24px;color:#a7a398;font-family:'Cinzel',serif;font-size:10px;letter-spacing:.16em;text-align:center}
 @media(max-width:900px){.grid{grid-template-columns:repeat(2,minmax(0,1fr))}.masthead{grid-template-columns:1fr 190px}.logo-frame{width:180px;height:215px}}
 @media(max-width:620px){.wrap{padding:14px 12px 28px}.masthead{grid-template-columns:1fr;gap:10px;padding:27px 23px 18px}.logo-frame{justify-self:center;width:170px;height:190px;grid-row:1}.brand-copy{text-align:center}.brand-rule{margin:16px auto 13px}.grid{grid-template-columns:1fr}.clock-panel{align-items:flex-start;flex-direction:column}.clock{text-align:left}.card{min-height:215px}}
+
+.message-panel{margin-top:28px}
+.message-card{max-width:760px;margin:0 auto;background:linear-gradient(145deg,#f5f3ed,#e7e4db);border:1px solid #aaa69c;box-shadow:5px 5px 0 rgba(180,176,165,.22);padding:24px;color:#111}
+.message-intro{margin:0 0 18px;color:#5e5a52;font-size:13px}
+.message-card form{display:grid;gap:9px}
+.message-card label{font-size:13px;font-weight:600;margin-top:4px}
+.message-card input,.message-card textarea{width:100%;border:1px solid #bcb8ae;background:#fffefa;padding:12px 13px;font:14px 'Kanit',sans-serif;color:#111;outline:none}
+.message-card input:focus,.message-card textarea:focus{border-color:#111;box-shadow:0 0 0 2px rgba(0,0,0,.1)}
+.message-card textarea{resize:vertical;min-height:110px}
+.message-actions{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-top:8px}
+#messageStatus{font-size:12px;color:#5e5a52}
+#sendMessageButton:disabled{opacity:.55;cursor:wait;transform:none}
 </style>
 </head>
 <body>
@@ -46,6 +58,22 @@ body:before{content:"";position:fixed;inset:0;pointer-events:none;opacity:.16;ba
 <div class="summary"><div class="pill">เวลาเปิดประเทศ <b id="startInfo">ยังไม่ได้ตั้งค่า</b></div><div class="pill">ตัดรอบถัดไป <b id="resetInfo">—</b></div><div class="pill">อัปเดตอัตโนมัติ <b>ทุก 5 วินาที</b></div></div>
 <div class="section-heading">ACTIVITY SCHEDULE</div>
 <main class="grid" id="cards"><div class="empty">กำลังโหลดตารางเวลา...</div></main>
+<section class="message-panel" aria-labelledby="messageTitle">
+  <div class="section-heading" id="messageTitle">DISCORD MESSAGE</div>
+  <div class="message-card">
+    <p class="message-intro">ส่งข้อความจากเว็บไซต์ไปยังห้อง Discord ของ UNKNOWN</p>
+    <form id="discordMessageForm">
+      <label for="senderName">ชื่อผู้ส่ง</label>
+      <input id="senderName" name="name" maxlength="40" placeholder="เช่น สมาชิก UNKNOWN" required>
+      <label for="discordMessage">ข้อความ</label>
+      <textarea id="discordMessage" name="message" maxlength="1500" rows="4" placeholder="พิมพ์ข้อความที่ต้องการส่ง..." required></textarea>
+      <div class="message-actions">
+        <span id="messageStatus" role="status" aria-live="polite">ข้อความจะถูกส่งไปยัง Discord</span>
+        <button class="audio-btn" id="sendMessageButton" type="submit">ส่งข้อความเข้า Discord</button>
+      </div>
+    </form>
+  </div>
+</section>
 <footer>UNKNOWN · EST. IN SHADOW · THAILAND TIME (UTC+7)</footer>
 </div>
 <script>
@@ -211,7 +239,36 @@ async function refresh(){
   try{const res=await fetch('/api/state',{cache:'no-store'});if(!res.ok)throw new Error('API');render(await res.json());}
   catch(e){document.getElementById('cards').innerHTML='<div class="empty">เชื่อมต่อบอทไม่ได้ กำลังลองใหม่...</div>';}
 }
-refresh();setInterval(refresh,5000);setInterval(tick,1000);tick();
+
+const messageForm=document.getElementById('discordMessageForm');
+if(messageForm){
+  messageForm.addEventListener('submit',async(event)=>{
+    event.preventDefault();
+    const button=document.getElementById('sendMessageButton');
+    const status=document.getElementById('messageStatus');
+    const name=document.getElementById('senderName').value.trim();
+    const message=document.getElementById('discordMessage').value.trim();
+    if(!name||!message){status.textContent='กรุณากรอกชื่อและข้อความให้ครบ';return;}
+    button.disabled=true;
+    status.textContent='กำลังส่งข้อความ...';
+    try{
+      const response=await fetch('/api/send-message',{
+        method:'POST',
+        headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({name,message})
+      });
+      const result=await response.json();
+      if(!response.ok||!result.ok) throw new Error(result.error||'ส่งข้อความไม่สำเร็จ');
+      status.textContent='✓ ส่งข้อความเข้า Discord เรียบร้อยแล้ว';
+      document.getElementById('discordMessage').value='';
+    }catch(error){
+      status.textContent='ส่งไม่สำเร็จ: '+error.message;
+    }finally{
+      button.disabled=false;
+    }
+  });
+}
+\nrefresh();setInterval(refresh,5000);setInterval(tick,1000);tick();
 </script>
 </body>
 </html>

@@ -90,3 +90,24 @@
 - บน Windows ให้ติดตั้งภาษาไทยและส่วน Speech/Text-to-speech ที่ Settings > Time & language > Language & region > Thai > Language options (ชื่อเมนูอาจต่างกันตามเวอร์ชัน Windows) แล้วปิด/เปิด Chrome ใหม่
 - แนะนำทดสอบด้วย Microsoft Edge หรือ Chrome รุ่นล่าสุด หลังติดตั้งเสียงไทยแล้ว
 - ระบบเลือกเสียงไทยที่ชื่อสื่อถึงเสียงผู้หญิงก่อน หากระบบปฏิบัติการไม่มี metadata/เสียงผู้หญิง จะเลือกเสียงไทยตัวแรกที่มีให้ (เว็บไม่สามารถสร้างเสียงผู้หญิงไทยขึ้นเองได้)
+
+
+## รุ่นเพิ่มกล่องเทียร์ไม่จำกัด 12 รอบ
+- กล่องเทียร์เริ่มรอบแรกหลังเปิดประเทศ 30 นาที และเกิดซ้ำทุก 51 นาที
+- คำนวณต่อเนื่องไปจนถึงเวลารีประเทศครั้งถัดไป (06:00 หรือ 18:00 น.) ไม่จำกัด 12 รอบ
+- กล่องประเภทอื่นยังคงจำนวนรอบเดิมตามค่าที่กำหนด
+
+## ระบบส่งข้อความจากเว็บไซต์เข้า Discord ด้วย Webhook
+1. สร้าง Webhook ใน Discord: Server Settings > Integrations > Webhooks > New Webhook
+2. เลือกห้อง Discord ที่ต้องการให้รับข้อความ แล้วคัดลอก Webhook URL
+3. ตั้งค่า Environment Variable ชื่อ `DISCORD_WEBHOOK_URL` ใน Render เป็น URL ดังกล่าว (ห้ามใส่ URL ในไฟล์หน้าเว็บหรือส่งให้ผู้อื่น)
+4. ตั้งค่า `DISCORD_BOT_TOKEN` ใน Render ด้วย Token ของบอท และตั้ง Start Command เป็น `python bot.py`
+5. Deploy ใหม่ หน้า Dashboard จะมีส่วน “DISCORD MESSAGE” สำหรับกรอกชื่อและข้อความแล้วส่งเข้าห้องที่เลือก
+
+### Environment Variables
+- `DISCORD_BOT_TOKEN` — Token ของ Discord Bot (จำเป็น)
+- `DISCORD_WEBHOOK_URL` — URL ของ Discord Webhook (จำเป็นสำหรับฟอร์มส่งข้อความ)
+- `PORT` — Render กำหนดให้อัตโนมัติ; ในเครื่องจะใช้ `DASHBOARD_PORT` หรือ 8080
+- `DASHBOARD_HOST` — ค่าเริ่มต้น `0.0.0.0`
+
+ระบบฟอร์มจำกัดข้อความไม่เกิน 1,500 ตัวอักษร และจำกัดการส่ง 5 ครั้งต่อ IP ภายใน 60 วินาที พร้อมปิดการ mention ทุกชนิดเพื่อป้องกันการ ping @everyone/@here โดยไม่ตั้งใจ
